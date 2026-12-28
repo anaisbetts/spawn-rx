@@ -6,6 +6,25 @@ import { spawn, spawnPromise } from "../src/index";
 const uuidRegex = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 describe("The spawnPromise method", () => {
+  it("decodes split UTF-8 characters independently on stdout and stderr", async () => {
+    const script = `
+      process.stdout.write(Buffer.from([0xe3, 0x81]));
+      process.stderr.write(Buffer.from([0xf0, 0x9f]));
+      setTimeout(() => {
+        process.stdout.write(Buffer.from([0x82]));
+        process.stderr.write(Buffer.from([0x98, 0x80]));
+      }, 50);
+    `;
+    const [stdout, stderr] = await spawnPromise("node", ["-e", script], { split: true });
+    expect(stdout).toBe("あ");
+    expect(stderr).toBe("😀");
+  });
+
+  it("flushes incomplete UTF-8 at the end of the stream", async () => {
+    const result = await spawnPromise("node", ["-e", "process.stdout.write(Buffer.from([0xe3, 0x81]))"]);
+    expect(result).toBe("\uFFFD");
+  });
+
   it("should return a uuid when we call uuid", async () => {
     // NB: Since we get run via npm run test, we know that npm bins are in our
     // PATH.

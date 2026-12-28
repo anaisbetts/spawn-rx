@@ -2,6 +2,7 @@ import { type SpawnOptions, spawn as spawnOg } from "node:child_process";
 import * as sfs from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 import Debug from "debug";
 import { LRUCache } from "lru-cache";
@@ -318,6 +319,10 @@ export function spawn(
     const { cmd, args } = findActualExecutable(exe, params);
     d(`spawning process: ${cmd} ${args.join()}, ${JSON.stringify(spawnOpts)}`);
 
+    const decoders = {
+      stdout: new StringDecoder(encoding),
+      stderr: new StringDecoder(encoding),
+    };
     const proc = spawnOg(cmd, args, spawnOpts);
     // Process metadata is tracked but not currently exposed
     // Could be added to SpawnError or returned in a future enhancement
@@ -355,13 +360,18 @@ export function spawn(
         if (typeof b === "string") {
           chunk = b.toString();
         } else {
-          chunk = b.toString(encoding || "utf8");
+          chunk = decoders[source].write(b);
         }
       } catch {
         chunk = `<< Lost chunk of process output for ${exe} - length was ${b.length}>>`;
       }
 
-      subj.next({ source: source, text: chunk });
+      if (chunk) subj.next({ source, text: chunk });
+    };
+
+    const flush = (source: "stdout" | "stderr") => {
+      const text = decoders[source].end();
+      if (text) subj.next({ source, text });
     };
 
     const ret = new Subscription();
@@ -389,6 +399,7 @@ export function spawn(
       stdoutCompleted = new AsyncSubject<boolean>();
       proc.stdout.on("data", bufHandler("stdout"));
       proc.stdout.on("close", () => {
+        flush("stdout");
         (stdoutCompleted as Subject<boolean>).next(true);
         (stdoutCompleted as Subject<boolean>).complete();
       });
@@ -400,6 +411,7 @@ export function spawn(
       stderrCompleted = new AsyncSubject<boolean>();
       proc.stderr.on("data", bufHandler("stderr"));
       proc.stderr.on("close", () => {
+        flush("stderr");
         (stderrCompleted as Subject<boolean>).next(true);
         (stderrCompleted as Subject<boolean>).complete();
       });
